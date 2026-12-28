@@ -57,6 +57,7 @@ pub enum WorkerCmd {
     SetWindowsUserTweak { tweak: String, enable: bool },
     ApplyAdminTweaks(AdminTweakManifest),
     ToggleStartupEntry { name: String, enable: bool, command: Option<String> },
+    SetRunOnStartup(bool),
     SetBootAutoApply { enable: bool, preset_name: String },
 
     // Linux fan
@@ -865,6 +866,16 @@ impl WorkerCtx {
                     Err(e) => self.toast(ToastKind::Error, e, None),
                 }
             }
+            WorkerCmd::SetRunOnStartup(enable) => match self.backend.set_run_on_startup(enable) {
+                Ok(m) => {
+                    self.cfg.run_on_windows_startup = enable;
+                    let _ = self.cfg.save();
+                    let _ = self.evt_tx.try_send(WorkerEvent::ConfigSynced(self.cfg.clone()));
+                    self.refresh_system_states();
+                    self.toast(ToastKind::Success, m, None);
+                }
+                Err(e) => self.toast(ToastKind::Error, e, None),
+            },
             WorkerCmd::SetBootAutoApply { enable, preset_name } => {
                 match self.backend.register_boot_task(enable) {
                     Ok(m) => {
@@ -1073,6 +1084,52 @@ fn run_worker(
     }
     ctx.refresh_audits();
     ctx.refresh_system_states();
+
+    // Sync Windows startup registry entry if enabled in config
+    if ctx.cfg.run_on_windows_startup && !ctx.backend.is_run_on_startup_enabled() {
+        let _ = ctx.backend.set_run_on_startup(true);
+    }
+
+    // Auto-apply default/active mode (AAA Max by default) on startup unless Crash Watchdog tripped
+    if ctx.cfg.auto_apply_mode_on_startup {
+        let tripped = ctx
+            .shared
+            .read()
+            .map(|st| st.crash_watchdog.tripped)
+            .unwrap_or(false);
+        if !tripped {
+            let mode = ctx.cfg.active_profile.clone();
+            let logs = ctx.backend.apply_profile(&mode, &ctx.cfg);
+            for l in logs {
+                ctx.log(l);
+            }
+            match &mode {
+                ProfileId::AaaMax => {
+                    let p = ctx.cfg.aaa_gpu_preset.clone();
+                    ctx.apply_gpu_preset_by_name(&p);
+                }
+                ProfileId::Dota2 => {
+                    let p = ctx.cfg.dota2_gpu_preset.clone();
+                    ctx.apply_gpu_preset_by_name(&p);
+                }
+                ProfileId::Cs2 => {
+                    let p = ctx.cfg.cs2_gpu_preset.clone();
+                    ctx.apply_gpu_preset_by_name(&p);
+                }
+                ProfileId::QuietChill => {
+                    if ctx.gpu.is_supported() {
+                        ctx.apply_gpu_preset_by_name("Quiet Undervolt");
+                    }
+                }
+                _ => {}
+            }
+            ctx.refresh_system_states();
+            ctx.log(format!("Startup auto-applied {}", mode.display_name()));
+        } else {
+            ctx.log("Startup auto-apply skipped: Crash Watchdog is tripped.");
+        }
+    }
+
     ctx.egui_ctx.request_repaint();
 
     // Main loop — 0.0% CPU when hidden and auto-game disabled!

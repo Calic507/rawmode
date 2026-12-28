@@ -48,6 +48,8 @@ pub struct AppConfig {
     // Tray & startup
     pub minimize_to_tray: bool,
     pub start_minimized: bool,
+    pub run_on_windows_startup: bool,
+    pub auto_apply_mode_on_startup: bool,
 
     // Crash-safe GPU boot auto-apply
     pub auto_apply_gpu_on_boot: bool,
@@ -61,7 +63,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: CONFIG_SCHEMA_VERSION,
-            active_profile: ProfileId::DevWork,
+            active_profile: ProfileId::AaaMax,
             auto_detect_games: false,
             auto_switch_debounce_secs: 5,
             game_watchlist: vec![
@@ -117,6 +119,8 @@ impl Default for AppConfig {
 
             minimize_to_tray: true,
             start_minimized: false,
+            run_on_windows_startup: true,
+            auto_apply_mode_on_startup: true,
 
             auto_apply_gpu_on_boot: false,
             boot_gpu_preset: "Peak Daily OC/UV".into(),

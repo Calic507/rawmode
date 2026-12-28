@@ -197,6 +197,8 @@ pub trait SystemBackend: Send {
     fn query_crash_events(&self) -> Vec<CrashEvent>;
     fn query_bios_and_drives(&self) -> (BiosHardwareInfo, Vec<DriveInfo>);
     fn register_boot_task(&self, enable: bool) -> Result<String, String>;
+    fn set_run_on_startup(&self, enable: bool) -> Result<String, String>;
+    fn is_run_on_startup_enabled(&self) -> bool;
     fn restore_snapshot_payload(&self, payload: &SnapshotPayload, title: &str) -> Result<String, String>;
     fn cleanup_on_exit(&mut self);
 }

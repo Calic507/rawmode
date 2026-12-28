@@ -21,6 +21,32 @@ pub fn draw_safety(
         ui.add_space(8.0_f32);
 
         let mut cfg_changed = false;
+        if shared.capabilities.supports_windows_tweaks {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Run RawMode automatically on Windows startup").strong().size(12.0_f32));
+                    ui.label(
+                        RichText::new("Starts silently in the System Tray and applies your default mode (AAA Max).")
+                            .size(10.5_f32)
+                            .color(TEXT_MUTED),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut run_startup = cfg.run_on_windows_startup;
+                    if toggle_switch(ui, &mut run_startup).changed() {
+                        let _ = cmd_tx.try_send(WorkerCmd::SetRunOnStartup(run_startup));
+                    }
+                });
+            });
+            ui.add_space(4.0_f32);
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Auto-apply active mode on app launch (AAA Max default)").size(12.0_f32));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cfg_changed |= toggle_switch(ui, &mut cfg.auto_apply_mode_on_startup).changed();
+            });
+        });
+        ui.add_space(4.0_f32);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Minimize to System Tray on close").size(12.0_f32));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

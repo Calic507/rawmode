@@ -38,7 +38,7 @@ fn default_true() -> bool {
 
 impl Default for ProfileId {
     fn default() -> Self {
-        Self::DevWork
+        Self::AaaMax
     }
 }
 

@@ -285,6 +285,14 @@ impl SystemBackend for LinuxBackend {
         Err("Windows Task Scheduler boot auto-apply is Windows-only.".into())
     }
 
+    fn set_run_on_startup(&self, _enable: bool) -> Result<String, String> {
+        Err("Windows Registry startup is Windows-only (use ~/.config/autostart on Linux).".into())
+    }
+
+    fn is_run_on_startup_enabled(&self) -> bool {
+        false
+    }
+
     fn restore_snapshot_payload(&self, _payload: &SnapshotPayload, title: &str) -> Result<String, String> {
         Err(format!("Snapshot restore for '{title}' is Windows-only."))
     }

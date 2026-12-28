@@ -1025,6 +1025,31 @@ $out | ConvertTo-Json -Depth 4 -Compress
         }
     }
 
+    fn set_run_on_startup(&self, enable: bool) -> Result<String, String> {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu
+            .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")
+            .map_err(|e| format!("Run key: {e}"))?;
+        if enable {
+            let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+            let cmd = format!("\"{}\" --minimized", exe.to_string_lossy());
+            key.set_value("RawMode", &cmd)
+                .map_err(|e| format!("Set startup RawMode: {e}"))?;
+            Ok("Enabled RawMode on Windows startup (starts minimized in Tray).".into())
+        } else {
+            let _ = key.delete_value("RawMode");
+            Ok("Disabled RawMode on Windows startup.".into())
+        }
+    }
+
+    fn is_run_on_startup_enabled(&self) -> bool {
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        hkcu.open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", KEY_READ)
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("RawMode").ok())
+            .is_some()
+    }
+
     fn restore_snapshot_payload(&self, payload: &SnapshotPayload, title: &str) -> Result<String, String> {
         match payload {
             SnapshotPayload::RegistryValue {
