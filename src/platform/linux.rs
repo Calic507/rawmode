@@ -1,8 +1,14 @@
+use std::path::PathBuf;
 use std::process::Command;
 
+use crate::cleaner::DriveInfo;
 use crate::config::AppConfig;
-use crate::platform::{FanStatus, ProcessPriority, SystemBackend};
+use crate::platform::{
+    AdminTweakManifest, BiosHardwareInfo, CpuTweaksState, CrashEvent, FanStatus,
+    PlatformCapabilities, ProcessPriority, StartupEntry, SystemBackend, WindowsTweaksState,
+};
 use crate::profiles::ProfileId;
+use crate::snapshots::SnapshotPayload;
 
 pub struct LinuxBackend {
     paused_containers: Vec<String>,
@@ -88,52 +94,53 @@ impl LinuxBackend {
 
 impl SystemBackend for LinuxBackend {
     fn os_label(&self) -> &'static str {
-        "Linux (Debian / Native)"
+        "Linux (Native)"
     }
 
-    fn apply_profile(&mut self, profile: ProfileId, cfg: &AppConfig) -> Vec<String> {
+    fn capabilities(&self) -> PlatformCapabilities {
+        PlatformCapabilities {
+            supports_adlx: false,
+            supports_windows_tweaks: false,
+            supports_nbfc_fan: self.read_fan_status().supported,
+            supports_gnome_animations: true,
+            is_admin: false,
+        }
+    }
+
+    fn apply_profile(&mut self, profile: &ProfileId, cfg: &AppConfig) -> Vec<String> {
         let mut logs = Vec::new();
 
-        match profile {
-            ProfileId::RawGaming => {
-                match Self::set_power_profile("performance") {
-                    Ok(m) | Err(m) => logs.push(m),
-                }
-                match self.set_fan_manual(cfg.linux_fan_speed_gaming) {
-                    Ok(m) | Err(m) => logs.push(m),
-                }
-                if cfg.linux_disable_animations_in_gaming {
-                    if let Ok(m) = Self::set_gnome_animations(false) {
-                        logs.push(m);
-                    }
-                }
-                if cfg.pause_docker_in_gaming {
-                    match self.pause_docker_containers() {
-                        Ok(m) | Err(m) => logs.push(m),
-                    }
-                }
+        if profile.is_gaming() {
+            match Self::set_power_profile("performance") {
+                Ok(m) | Err(m) => logs.push(m),
             }
-            ProfileId::DevWork => {
-                match Self::set_power_profile("balanced") {
-                    Ok(m) | Err(m) => logs.push(m),
-                }
-                if let Some(m) = self.unpause_docker_containers() {
+            match self.set_fan_manual(cfg.linux_fan_speed_gaming) {
+                Ok(m) | Err(m) => logs.push(m),
+            }
+            if cfg.linux_disable_animations_in_gaming {
+                if let Ok(m) = Self::set_gnome_animations(false) {
                     logs.push(m);
                 }
-                match self.set_fan_auto() {
+            }
+            if cfg.pause_docker_in_gaming {
+                match self.pause_docker_containers() {
                     Ok(m) | Err(m) => logs.push(m),
                 }
             }
-            ProfileId::QuietChill => {
-                match Self::set_power_profile("power-saver") {
-                    Ok(m) | Err(m) => logs.push(m),
-                }
-                if let Some(m) = self.unpause_docker_containers() {
-                    logs.push(m);
-                }
-                match self.set_fan_auto() {
-                    Ok(m) | Err(m) => logs.push(m),
-                }
+        } else {
+            let mode = match profile {
+                ProfileId::DevWork => "balanced",
+                ProfileId::QuietChill => "power-saver",
+                _ => "balanced",
+            };
+            match Self::set_power_profile(mode) {
+                Ok(m) | Err(m) => logs.push(m),
+            }
+            if let Some(m) = self.unpause_docker_containers() {
+                logs.push(m);
+            }
+            match self.set_fan_auto() {
+                Ok(m) | Err(m) => logs.push(m),
             }
         }
 
@@ -143,19 +150,17 @@ impl SystemBackend for LinuxBackend {
     fn set_process_priority(&self, pid: u32, priority: ProcessPriority) -> Result<String, String> {
         let pid_s = pid.to_string();
         let (nice_val, io_class) = match priority {
-            ProcessPriority::High => ("-5", "1"),       // Real-time-ish IO class (falls back to best-effort if non-root)
+            ProcessPriority::High => ("-5", "1"),
             ProcessPriority::Normal => ("0", "2"),
-            ProcessPriority::BelowNormal => ("10", "3"), // Idle IO class
+            ProcessPriority::BelowNormal => ("10", "3"),
         };
 
-        // Best-effort renice (non-root can always raise nice value; lowering may need CAP_SYS_NICE)
         let renice_res = Self::run_cmd("renice", &["-n", nice_val, "-p", &pid_s]);
         let _ = Self::run_cmd("ionice", &["-c", io_class, "-p", &pid_s]);
 
         match renice_res {
             Ok(_) => Ok(format!("PID {pid} priority -> {priority:?} (nice {nice_val})")),
             Err(_) if priority == ProcessPriority::High => {
-                // Non-root cannot set negative nice without CAP_SYS_NICE, try nice 0 + best-effort IO priority 0
                 let _ = Self::run_cmd("ionice", &["-c", "2", "-n", "0", "-p", &pid_s]);
                 Ok(format!(
                     "PID {pid} IO priority -> highest (run with sudo/CAP_SYS_NICE for negative CPU nice)"
@@ -168,6 +173,13 @@ impl SystemBackend for LinuxBackend {
     fn kill_process(&self, pid: u32) -> Result<String, String> {
         Self::run_cmd("kill", &["-TERM", &pid.to_string()])?;
         Ok(format!("Sent SIGTERM to PID {pid}"))
+    }
+
+    fn relaunch_exe(&self, path: &PathBuf) -> Result<String, String> {
+        Command::new(path)
+            .spawn()
+            .map_err(|e| format!("Failed launching {}: {e}", path.display()))?;
+        Ok(format!("Relaunched {}", path.display()))
     }
 
     fn set_fan_manual(&self, pct: u8) -> Result<String, String> {
@@ -207,6 +219,74 @@ impl SystemBackend for LinuxBackend {
 
     fn read_power_mode(&self) -> String {
         Self::run_cmd("powerprofilesctl", &["get"]).unwrap_or_else(|_| "unknown".into())
+    }
+
+    fn read_cpu_tweaks(&self) -> CpuTweaksState {
+        CpuTweaksState {
+            active_scheme_name: self.read_power_mode(),
+            ..Default::default()
+        }
+    }
+
+    fn set_power_scheme(&self, guid: &str) -> Result<String, String> {
+        Self::set_power_profile(guid)
+    }
+
+    fn set_cpu_tweak(&self, _tweak: &str, _enable: bool) -> Result<String, String> {
+        Err("Hidden Windows scheduler GUID tweaks are Windows-only.".into())
+    }
+
+    fn apply_all_cpu_tweaks(&self) -> Vec<String> {
+        vec!["Hidden Windows scheduler GUID tweaks are Windows-only.".into()]
+    }
+
+    fn read_windows_tweaks(&self) -> WindowsTweaksState {
+        WindowsTweaksState::default()
+    }
+
+    fn set_windows_user_tweak(
+        &self,
+        _tweak: &str,
+        _enable: bool,
+    ) -> Result<(String, Option<SnapshotPayload>), String> {
+        Err("Windows gaming registry tweaks are Windows-only.".into())
+    }
+
+    fn set_game_gpu_preference(&self, _exe_path: &str) -> Result<Option<SnapshotPayload>, String> {
+        Ok(None)
+    }
+
+    fn launch_elevated_admin_tweaks(&self, _manifest: &AdminTweakManifest) -> Result<String, String> {
+        Err("Windows admin tweaks are Windows-only.".into())
+    }
+
+    fn read_startup_entries(&self, _disabled_backup: &[(String, String)]) -> Vec<StartupEntry> {
+        Vec::new()
+    }
+
+    fn toggle_startup_entry(
+        &self,
+        _name: &str,
+        _enable: bool,
+        _command: Option<&str>,
+    ) -> Result<Option<SnapshotPayload>, String> {
+        Err("Windows Startup Manager is Windows-only.".into())
+    }
+
+    fn query_crash_events(&self) -> Vec<CrashEvent> {
+        Vec::new()
+    }
+
+    fn query_bios_and_drives(&self) -> (BiosHardwareInfo, Vec<DriveInfo>) {
+        (BiosHardwareInfo::default(), Vec::new())
+    }
+
+    fn register_boot_task(&self, _enable: bool) -> Result<String, String> {
+        Err("Windows Task Scheduler boot auto-apply is Windows-only.".into())
+    }
+
+    fn restore_snapshot_payload(&self, _payload: &SnapshotPayload, title: &str) -> Result<String, String> {
+        Err(format!("Snapshot restore for '{title}' is Windows-only."))
     }
 
     fn cleanup_on_exit(&mut self) {
