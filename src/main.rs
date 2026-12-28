@@ -144,6 +144,42 @@ fn handle_cli_args(args: &[String]) -> Option<bool> {
                     }
                 }
             }
+            "--adlx-set" => {
+                #[cfg(target_os = "windows")]
+                attach_parent_console_if_needed();
+                if args.len() < i + 7 {
+                    eprintln!("Usage: --adlx-set <min> <max> <volt> <vram> <fast_0_1> <pwr>");
+                    return Some(false);
+                }
+                let mut gpu = gpu::create_gpu_backend();
+                if !gpu.is_supported() {
+                    eprintln!("ADLX unsupported: {}", gpu.status_message());
+                    return Some(false);
+                }
+                let mut vals = gpu.read_current().unwrap_or_default();
+                vals.core_min_mhz = args[i + 1].parse().unwrap_or(vals.core_min_mhz);
+                vals.core_max_mhz = args[i + 2].parse().unwrap_or(vals.core_max_mhz);
+                vals.voltage_mv = args[i + 3].parse().unwrap_or(vals.voltage_mv);
+                vals.vram_max_mhz = args[i + 4].parse().unwrap_or(vals.vram_max_mhz);
+                vals.mem_timing = if args[i + 5] == "1" {
+                    gpu::MemoryTiming::FastTiming
+                } else {
+                    gpu::MemoryTiming::Default
+                };
+                vals.power_limit_pct = args[i + 6].parse().unwrap_or(vals.power_limit_pct);
+                match gpu.apply_tuning(&vals) {
+                    Ok(rb) => {
+                        println!("ADLX_OK: Core={}-{} MHz, Volt={} mV, VRAM={} MHz ({}), Power={}%",
+                            rb.core_min_mhz, rb.core_max_mhz, rb.voltage_mv,
+                            rb.vram_max_mhz, rb.mem_timing.label(), rb.power_limit_pct);
+                        return Some(true);
+                    }
+                    Err(e) => {
+                        eprintln!("ADLX_ERROR: {e}");
+                        return Some(false);
+                    }
+                }
+            }
             "--apply-gpu" => {
                 apply_gpu = true;
             }

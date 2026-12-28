@@ -378,7 +378,7 @@ pub fn draw_dashboard(
     card_frame().show(ui, |ui| {
         let cpu = &shared.cpu_tweaks;
         let win = &shared.windows_tweaks;
-        let gpu_min_ok = !shared.gpu_supported || shared.gpu_current.core_min_mhz >= 2000;
+        let gpu_tuned_ok = !shared.gpu_supported || !shared.gpu_current.is_factory;
         let is_high_plan = {
             let p = shared.power_mode.to_lowercase();
             p.contains("ryzen") && p.contains("high")
@@ -428,9 +428,9 @@ pub fn draw_dashboard(
 
         if shared.gpu_supported {
             checks.push((
-                "GPU Min-Clock Stutter Guard",
-                gpu_min_ok,
-                format!("{} MHz min", shared.gpu_current.core_min_mhz),
+                "GPU OC/UV Tuning",
+                gpu_tuned_ok,
+                format!("{} mV · {:+}% Pwr", shared.gpu_current.voltage_mv, shared.gpu_current.power_limit_pct),
                 Some(WorkerCmd::ApplyGpuPresetByName("Peak Daily OC/UV".into())),
             ));
         }

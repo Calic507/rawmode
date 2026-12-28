@@ -237,12 +237,22 @@ pub fn enforce_monotonic_fan_curve(
 }
 
 pub fn builtin_fan_curve_presets(ranges: &GpuTuningRanges) -> Vec<FanCurvePreset> {
+    // Calibrated for AMD RDNA2 Hotspot (Junction) temp (~15C above Edge temp)
+    let mut balanced = [
+        FanPoint { temp_c: 50, speed_pct: 33 },
+        FanPoint { temp_c: 65, speed_pct: 42 },
+        FanPoint { temp_c: 75, speed_pct: 54 },
+        FanPoint { temp_c: 83, speed_pct: 68 },
+        FanPoint { temp_c: 92, speed_pct: 85 },
+    ];
+    enforce_monotonic_fan_curve(&mut balanced, &ranges.fan_speed_pct, &ranges.fan_temp_c);
+
     let mut perf = [
-        FanPoint { temp_c: 35, speed_pct: 35 },
-        FanPoint { temp_c: 52, speed_pct: 50 },
-        FanPoint { temp_c: 65, speed_pct: 65 },
-        FanPoint { temp_c: 75, speed_pct: 82 },
-        FanPoint { temp_c: 83, speed_pct: 100 },
+        FanPoint { temp_c: 45, speed_pct: 35 },
+        FanPoint { temp_c: 60, speed_pct: 46 },
+        FanPoint { temp_c: 72, speed_pct: 58 },
+        FanPoint { temp_c: 82, speed_pct: 74 },
+        FanPoint { temp_c: 92, speed_pct: 95 },
     ];
     enforce_monotonic_fan_curve(&mut perf, &ranges.fan_speed_pct, &ranges.fan_temp_c);
 
@@ -266,6 +276,11 @@ pub fn builtin_fan_curve_presets(ranges: &GpuTuningRanges) -> Vec<FanCurvePreset
 
     vec![
         FanCurvePreset {
+            name: "Balanced Cooling".into(),
+            zero_rpm: true,
+            points: balanced,
+        },
+        FanCurvePreset {
             name: "Performance (Triple-Fan)".into(),
             zero_rpm: false,
             points: perf,
@@ -288,14 +303,34 @@ pub fn builtin_gpu_presets(
     ranges: &GpuTuningRanges,
 ) -> Vec<GpuTuningPreset> {
     let fan_presets = builtin_fan_curve_presets(ranges);
-    let perf_fan = fan_presets[0].clone();
-    let quiet_fan = fan_presets[1].clone();
+    let balanced_fan = fan_presets[0].clone();
+    let perf_fan = fan_presets[1].clone();
+    let quiet_fan = fan_presets[2].clone();
 
+    let stock_min = stock.core_min_mhz;
     let stock_max = stock.core_max_mhz;
     let stock_volt = stock.voltage_mv;
     let vram_max = ranges.vram_max_mhz.max;
 
-    let mut peak = GpuTuningValues {
+    // Keep stock min-clock (e.g. 700 MHz) so RDNA2 never clock-stretches under 100% GPU/AAA/FurMark load!
+    let peak = GpuTuningValues {
+        core_min_mhz: stock_min,
+        core_max_mhz: ranges.core_max_mhz.clamp_snap(stock_max + 56),
+        voltage_mv: ranges.voltage_mv.clamp_snap(stock_volt - 65),
+        vram_max_mhz: ranges.vram_max_mhz.clamp_snap(vram_max - 12),
+        mem_timing: if ranges.supports_fast_timing {
+            MemoryTiming::FastTiming
+        } else {
+            MemoryTiming::Default
+        },
+        power_limit_pct: ranges.power_limit_pct.max,
+        zero_rpm: balanced_fan.zero_rpm,
+        fan_points: balanced_fan.points,
+        is_factory: false,
+    };
+
+    // High min-clock specifically for light CPU-bound esports (Dota 2 / CS2) where GPU load < 60%
+    let mut esports = GpuTuningValues {
         core_min_mhz: ranges.core_min_mhz.clamp_snap(stock_max - 154),
         core_max_mhz: ranges.core_max_mhz.clamp_snap(stock_max + 56),
         voltage_mv: ranges.voltage_mv.clamp_snap(stock_volt - 65),
@@ -306,16 +341,16 @@ pub fn builtin_gpu_presets(
             MemoryTiming::Default
         },
         power_limit_pct: ranges.power_limit_pct.max,
-        zero_rpm: perf_fan.zero_rpm,
-        fan_points: perf_fan.points,
+        zero_rpm: balanced_fan.zero_rpm,
+        fan_points: balanced_fan.points,
         is_factory: false,
     };
-    if peak.core_min_mhz > peak.core_max_mhz {
-        peak.core_min_mhz = (peak.core_max_mhz - 100).max(ranges.core_min_mhz.min);
+    if esports.core_min_mhz > esports.core_max_mhz {
+        esports.core_min_mhz = (esports.core_max_mhz - 100).max(ranges.core_min_mhz.min);
     }
 
-    let mut agg = GpuTuningValues {
-        core_min_mhz: ranges.core_min_mhz.clamp_snap(stock_max - 79),
+    let agg = GpuTuningValues {
+        core_min_mhz: stock_min,
         core_max_mhz: ranges.core_max_mhz.clamp_snap(stock_max + 116),
         voltage_mv: ranges.voltage_mv.clamp_snap(stock_volt - 85),
         vram_max_mhz: ranges.vram_max_mhz.clamp_snap(vram_max),
@@ -329,13 +364,10 @@ pub fn builtin_gpu_presets(
         fan_points: perf_fan.points,
         is_factory: false,
     };
-    if agg.core_min_mhz > agg.core_max_mhz {
-        agg.core_min_mhz = (agg.core_max_mhz - 100).max(ranges.core_min_mhz.min);
-    }
 
     let quiet_uv = GpuTuningValues {
-        core_min_mhz: stock.core_min_mhz,
-        core_max_mhz: stock.core_max_mhz,
+        core_min_mhz: stock_min,
+        core_max_mhz: stock_max,
         voltage_mv: ranges.voltage_mv.clamp_snap(stock_volt - 50),
         vram_max_mhz: stock.vram_max_mhz,
         mem_timing: MemoryTiming::Default,
@@ -363,13 +395,19 @@ pub fn builtin_gpu_presets(
         },
         GpuTuningPreset {
             name: "Peak Daily OC/UV".into(),
-            description: "Recommended daily profile: max power limit, high min-clock to stop stutter, -65 mV UV, Fast Timing VRAM.".into(),
+            description: "Best AAA & daily FPS: +20% power limit, -65 mV UV, Fast Timing VRAM, zero clock-stretching, quiet balanced fan curve.".into(),
             builtin: true,
             values: peak,
         },
         GpuTuningPreset {
+            name: "Esports High Min-Clock".into(),
+            description: "Pins high min-clock for light CPU-bound games (Dota 2 / CS2) to stop 700 MHz downclock stutters. Use Peak Daily OC/UV for AAA/FurMark.".into(),
+            builtin: true,
+            values: esports,
+        },
+        GpuTuningPreset {
             name: "Aggressive Max".into(),
-            description: "Silicon-dependent push: higher clocks, -85 mV UV, max VRAM. Test stability in games.".into(),
+            description: "Silicon-dependent push: higher max clock, -85 mV UV, max VRAM. Test stability in games.".into(),
             builtin: true,
             values: agg,
         },
@@ -524,11 +562,14 @@ mod tests {
         let presets = builtin_gpu_presets(&stock, &ranges);
         let peak = presets.iter().find(|p| p.name == "Peak Daily OC/UV").unwrap();
         assert_eq!(peak.values.power_limit_pct, 20);
-        assert_eq!(peak.values.core_min_mhz, 2450);
+        assert_eq!(peak.values.core_min_mhz, 500);
         assert_eq!(peak.values.core_max_mhz, 2660);
         assert_eq!(peak.values.voltage_mv, 1085);
         assert_eq!(peak.values.vram_max_mhz, 1888);
         assert_eq!(peak.values.mem_timing, MemoryTiming::FastTiming);
+
+        let esports = presets.iter().find(|p| p.name == "Esports High Min-Clock").unwrap();
+        assert_eq!(esports.values.core_min_mhz, 2450);
 
         // Ensure presets anchored to factory stock never stack on repeated calls
         let presets_again = builtin_gpu_presets(&stock, &ranges);
