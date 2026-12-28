@@ -139,6 +139,7 @@ pub struct AdlxBackend {
     perf_svc: *mut c_void,
     info: GpuStaticInfo,
     ranges: GpuTuningRanges,
+    factory_defaults: GpuTuningValues,
     status_msg: String,
     initialized: bool,
 }
@@ -257,11 +258,13 @@ impl AdlxBackend {
                 perf_svc,
                 info: chosen_info,
                 ranges: GpuTuningRanges::default(),
+                factory_defaults: GpuTuningValues::default(),
                 status_msg: "AMD ADLX Active".into(),
                 initialized: true,
             };
 
             backend.ranges = backend.query_ranges_internal();
+            backend.factory_defaults = backend.query_factory_defaults_internal();
             backend.status_msg = format!(
                 "ADLX Ready · {} ({} MB {})",
                 backend.info.name, backend.info.vram_mb, backend.info.vram_type
@@ -371,6 +374,105 @@ impl AdlxBackend {
         iface.query_interface(&wide_z("IADLXManualPowerTuning"))
     }
 
+    unsafe fn get_manual_gfx2_1(&self) -> Option<ComPtr> {
+        if self.tuning_svc.is_null() {
+            return None;
+        }
+        let vtbl = (*(self.tuning_svc as *const IAdlxObj)).vtbl;
+        let func: extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32 =
+            std::mem::transmute(*vtbl.add(14));
+        let mut iface = ComPtr::null();
+        if func(self.tuning_svc, self.gpu, iface.as_mut_ptr()) != ADLX_OK || iface.is_null() {
+            return None;
+        }
+        iface.query_interface(&wide_z("IADLXManualGraphicsTuning2_1"))
+    }
+
+    unsafe fn get_manual_vram2_1(&self) -> Option<ComPtr> {
+        if self.tuning_svc.is_null() {
+            return None;
+        }
+        let vtbl = (*(self.tuning_svc as *const IAdlxObj)).vtbl;
+        let func: extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32 =
+            std::mem::transmute(*vtbl.add(15));
+        let mut iface = ComPtr::null();
+        if func(self.tuning_svc, self.gpu, iface.as_mut_ptr()) != ADLX_OK || iface.is_null() {
+            return None;
+        }
+        iface.query_interface(&wide_z("IADLXManualVRAMTuning2_1"))
+    }
+
+    unsafe fn get_manual_power1(&self) -> Option<ComPtr> {
+        if self.tuning_svc.is_null() {
+            return None;
+        }
+        let vtbl = (*(self.tuning_svc as *const IAdlxObj)).vtbl;
+        let func: extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32 =
+            std::mem::transmute(*vtbl.add(17));
+        let mut iface = ComPtr::null();
+        if func(self.tuning_svc, self.gpu, iface.as_mut_ptr()) != ADLX_OK || iface.is_null() {
+            return None;
+        }
+        iface.query_interface(&wide_z("IADLXManualPowerTuning1"))
+    }
+
+    /// Reads true hardware factory defaults via ADLX *_1 interfaces so presets NEVER stack
+    /// on top of an already-tuned GPU state.
+    fn query_factory_defaults_internal(&self) -> GpuTuningValues {
+        let mut defs = self.read_current().unwrap_or_default();
+        let was_factory = defs.is_factory;
+        defs.is_factory = true;
+        defs.mem_timing = MemoryTiming::Default;
+        defs.power_limit_pct = 0;
+
+        unsafe {
+            if let Some(gfx) = self.get_manual_gfx2_1() {
+                let mut v = 0i32;
+                let min_def: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(gfx.vtbl_fn(12));
+                if min_def(gfx.as_ptr(), &mut v) == ADLX_OK && v > 0 {
+                    defs.core_min_mhz = v;
+                }
+
+                let max_def: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(gfx.vtbl_fn(13));
+                if max_def(gfx.as_ptr(), &mut v) == ADLX_OK && v > 0 {
+                    defs.core_max_mhz = v;
+                }
+
+                let volt_def: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(gfx.vtbl_fn(14));
+                if volt_def(gfx.as_ptr(), &mut v) == ADLX_OK && v > 0 {
+                    defs.voltage_mv = v;
+                }
+            } else if !was_factory {
+                // Safe fallback if driver lacks 2_1: never use a lowered voltage as stock baseline
+                defs.voltage_mv = self.ranges.voltage_mv.max;
+            }
+
+            if let Some(vram) = self.get_manual_vram2_1() {
+                let mut v = 0i32;
+                let vram_def: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(vram.vtbl_fn(10));
+                if vram_def(vram.as_ptr(), &mut v) == ADLX_OK && v > 0 {
+                    defs.vram_max_mhz = v;
+                }
+            } else {
+                defs.vram_max_mhz = self.ranges.vram_max_mhz.min;
+            }
+
+            if let Some(pwr) = self.get_manual_power1() {
+                let mut v = 0i32;
+                let pwr_def: extern "system" fn(*mut c_void, *mut i32) -> i32 =
+                    std::mem::transmute(pwr.vtbl_fn(10));
+                if pwr_def(pwr.as_ptr(), &mut v) == ADLX_OK {
+                    defs.power_limit_pct = v;
+                }
+            }
+        }
+        defs
+    }
+
     fn query_ranges_internal(&self) -> GpuTuningRanges {
         let mut ranges = GpuTuningRanges::default();
         unsafe {
@@ -462,6 +564,10 @@ impl GpuTunerBackend for AdlxBackend {
 
     fn read_ranges(&self) -> GpuTuningRanges {
         self.ranges.clone()
+    }
+
+    fn read_factory_defaults(&self) -> GpuTuningValues {
+        self.factory_defaults.clone()
     }
 
     fn read_current(&self) -> Result<GpuTuningValues, String> {

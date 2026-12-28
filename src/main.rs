@@ -64,10 +64,15 @@ fn handle_cli_args(args: &[String]) -> Option<bool> {
                 }
                 let info = gpu.static_info();
                 let ranges = gpu.read_ranges();
+                let factory = gpu.read_factory_defaults();
                 let cur = gpu.read_current().unwrap_or_default();
                 let tel = gpu.read_telemetry();
                 println!("=== RawMode v2.0 ADLX Status ===");
                 println!("GPU: {} ({} MB {}, BIOS {})", info.name, info.vram_mb, info.vram_type, info.bios_version);
+                println!("FactoryDefaults: Core={}-{} MHz, Volt={} mV, VRAM={} MHz, Power={}%",
+                    factory.core_min_mhz, factory.core_max_mhz, factory.voltage_mv,
+                    factory.vram_max_mhz, factory.power_limit_pct
+                );
                 println!("Ranges: CoreMin={}..{}, CoreMax={}..{}, Volt={}..{} mV, VRAM={}..{} MHz (step {}), Power={}..{}%, FastTiming={}, ZeroRPM={}",
                     ranges.core_min_mhz.min, ranges.core_min_mhz.max,
                     ranges.core_max_mhz.min, ranges.core_max_mhz.max,
@@ -100,14 +105,8 @@ fn handle_cli_args(args: &[String]) -> Option<bool> {
                     return Some(false);
                 }
                 let ranges = gpu.read_ranges();
-                let cur = match gpu.read_current() {
-                    Ok(c) => c,
-                    Err(e) => {
-                        eprintln!("read_current failed: {e}");
-                        return Some(false);
-                    }
-                };
-                let presets = gpu::builtin_gpu_presets(&cur, &ranges);
+                let factory = gpu.read_factory_defaults();
+                let presets = gpu::builtin_gpu_presets(&factory, &ranges);
                 let Some(target) = presets.iter().find(|p| p.name.eq_ignore_ascii_case(preset_name)) else {
                     eprintln!("Preset '{preset_name}' not found.");
                     return Some(false);
@@ -169,15 +168,14 @@ fn handle_cli_args(args: &[String]) -> Option<bool> {
         } else {
             let mut gpu = gpu::create_gpu_backend();
             if gpu.is_supported() {
-                if let Ok(cur) = gpu.read_current() {
-                    let ranges = gpu.read_ranges();
-                    let mut presets = gpu::builtin_gpu_presets(&cur, &ranges);
-                    presets.extend(cfg.custom_gpu_presets.clone());
-                    if let Some(target) = presets.iter().find(|p| p.name.eq_ignore_ascii_case(&cfg.boot_gpu_preset)) {
-                        if gpu.apply_tuning(&target.values).is_ok() {
-                            cfg.last_gpu_apply_utc = Some(chrono::Utc::now());
-                            let _ = cfg.save();
-                        }
+                let factory = gpu.read_factory_defaults();
+                let ranges = gpu.read_ranges();
+                let mut presets = gpu::builtin_gpu_presets(&factory, &ranges);
+                presets.extend(cfg.custom_gpu_presets.clone());
+                if let Some(target) = presets.iter().find(|p| p.name.eq_ignore_ascii_case(&cfg.boot_gpu_preset)) {
+                    if gpu.apply_tuning(&target.values).is_ok() {
+                        cfg.last_gpu_apply_utc = Some(chrono::Utc::now());
+                        let _ = cfg.save();
                     }
                 }
             }

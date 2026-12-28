@@ -230,7 +230,8 @@ impl WorkerCtx {
 
     fn sync_gpu_state(&self, current: GpuTuningValues) {
         let ranges = self.gpu.read_ranges();
-        let mut presets = builtin_gpu_presets(&current, &ranges);
+        let factory = self.gpu.read_factory_defaults();
+        let mut presets = builtin_gpu_presets(&factory, &ranges);
         presets.extend(self.cfg.custom_gpu_presets.clone());
         if let Ok(mut st) = self.shared.write() {
             st.gpu_supported = self.gpu.is_supported();
@@ -426,6 +427,24 @@ impl WorkerCtx {
 
     fn apply_gpu_values_internal(&mut self, vals: &GpuTuningValues, label: &str) -> Result<(), String> {
         let prev = self.gpu.read_current().ok();
+        if let Some(ref cur) = prev {
+            if cur.core_min_mhz == vals.core_min_mhz
+                && cur.core_max_mhz == vals.core_max_mhz
+                && cur.voltage_mv == vals.voltage_mv
+                && cur.vram_max_mhz == vals.vram_max_mhz
+                && cur.mem_timing == vals.mem_timing
+                && cur.power_limit_pct == vals.power_limit_pct
+                && cur.zero_rpm == vals.zero_rpm
+                && cur.fan_points == vals.fan_points
+            {
+                self.toast(
+                    ToastKind::Info,
+                    format!("GPU already tuned to '{label}' ({}-{} MHz, {} mV)", cur.core_min_mhz, cur.core_max_mhz, cur.voltage_mv),
+                    None,
+                );
+                return Ok(());
+            }
+        }
         match self.gpu.apply_tuning(vals) {
             Ok(readback) => {
                 self.cfg.last_gpu_apply_utc = Some(Utc::now());

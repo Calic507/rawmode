@@ -381,6 +381,7 @@ pub trait GpuTunerBackend: Send {
     fn status_message(&self) -> &str;
     fn static_info(&self) -> &GpuStaticInfo;
     fn read_ranges(&self) -> GpuTuningRanges;
+    fn read_factory_defaults(&self) -> GpuTuningValues;
     fn read_current(&self) -> Result<GpuTuningValues, String>;
     fn read_telemetry(&self) -> GpuTelemetry;
     fn apply_tuning(&mut self, values: &GpuTuningValues) -> Result<GpuTuningValues, String>;
@@ -416,6 +417,10 @@ impl GpuTunerBackend for NullGpuBackend {
 
     fn read_ranges(&self) -> GpuTuningRanges {
         GpuTuningRanges::default()
+    }
+
+    fn read_factory_defaults(&self) -> GpuTuningValues {
+        GpuTuningValues::default()
     }
 
     fn read_current(&self) -> Result<GpuTuningValues, String> {
@@ -524,5 +529,10 @@ mod tests {
         assert_eq!(peak.values.voltage_mv, 1085);
         assert_eq!(peak.values.vram_max_mhz, 1888);
         assert_eq!(peak.values.mem_timing, MemoryTiming::FastTiming);
+
+        // Ensure presets anchored to factory stock never stack on repeated calls
+        let presets_again = builtin_gpu_presets(&stock, &ranges);
+        let peak_again = presets_again.iter().find(|p| p.name == "Peak Daily OC/UV").unwrap();
+        assert_eq!(peak.values, peak_again.values);
     }
 }

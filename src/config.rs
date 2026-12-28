@@ -62,7 +62,7 @@ impl Default for AppConfig {
         Self {
             schema_version: CONFIG_SCHEMA_VERSION,
             active_profile: ProfileId::DevWork,
-            auto_detect_games: true,
+            auto_detect_games: false,
             auto_switch_debounce_secs: 5,
             game_watchlist: vec![
                 "dota2".into(),
