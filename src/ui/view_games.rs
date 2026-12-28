@@ -34,7 +34,6 @@ pub fn draw_games(
     custom_draft: &mut CustomGameDraft,
     cmd_tx: &Sender<WorkerCmd>,
 ) {
-    let rec_fps = shared.steam.recommended_fps_cap();
     let hz = shared.steam.refresh_rate_hz;
     let preset_names: Vec<String> = shared.gpu_presets.iter().map(|p| p.name.clone()).collect();
 
@@ -68,10 +67,12 @@ pub fn draw_games(
 
         let mut cfg_changed = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("FPS Cap (Monitor: {hz} Hz, rec {rec_fps}):")).size(11.5_f32).color(TEXT_SECONDARY));
-            let mut fps_val = if cfg.dota2_fps_max == 0 { rec_fps } else { cfg.dota2_fps_max };
-            if ui.add(egui::Slider::new(&mut fps_val, 60..=400).suffix(" fps")).changed() {
-                cfg.dota2_fps_max = fps_val;
+            ui.label(RichText::new(format!("FPS Cap (Monitor: {hz} Hz, 0 = Uncapped):")).size(11.5_f32).color(TEXT_SECONDARY));
+            if ui.selectable_label(cfg.dota2_fps_max == 0, "Uncapped").clicked() {
+                cfg.dota2_fps_max = 0;
+                cfg_changed = true;
+            }
+            if ui.add(egui::Slider::new(&mut cfg.dota2_fps_max, 0..=500).suffix(" fps")).changed() {
                 cfg_changed = true;
             }
             cfg_changed |= ui.checkbox(&mut cfg.dota2_use_vulkan, "Vulkan").changed();
@@ -144,8 +145,8 @@ pub fn draw_games(
         let mut cfg_changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("FPS Cap:").size(11.5_f32).color(TEXT_SECONDARY));
-            for (lbl, val) in [("160", 160u32), ("180", 180), ("196", 196), ("Uncapped", 0)] {
-                let selected = (val == 0 && cfg.cs2_fps_max == 0) || cfg.cs2_fps_max == val;
+            for (lbl, val) in [("Uncapped", 0u32), ("240", 240), ("300", 300), ("400", 400)] {
+                let selected = cfg.cs2_fps_max == val;
                 if ui.selectable_label(selected, lbl).clicked() {
                     cfg.cs2_fps_max = val;
                     cfg_changed = true;
@@ -154,7 +155,7 @@ pub fn draw_games(
             cfg_changed |= ui.checkbox(&mut cfg.cs2_launch_on_activate, "Auto-Launch").changed();
         });
         ui.label(
-            RichText::new("Tip: If CPU pins at 100% while GPU < 60%, capping FPS slightly below refresh keeps CPU at 80–90% and cuts input-lag spikes.")
+            RichText::new("Default is Uncapped (fps_max 0 & fps_max_ui 0) so neither gameplay nor menus are locked.")
                 .size(10.5_f32)
                 .color(TEXT_MUTED),
         );

@@ -193,8 +193,9 @@ impl SteamDiscovery {
         )
     }
 
+    #[allow(dead_code)]
     pub fn recommended_fps_cap(&self) -> u32 {
-        self.refresh_rate_hz.saturating_sub(4).max(60)
+        0
     }
 }
 

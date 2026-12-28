@@ -56,7 +56,7 @@ impl BottleneckState {
             BottleneckState::Idle => "System lightly loaded — plenty of headroom".into(),
             BottleneckState::Balanced => "CPU & GPU working smoothly in balance".into(),
             BottleneckState::CpuBound { cpu_pct, gpu_pct } => format!(
-                "CPU at {cpu_pct:.0}% while GPU at {gpu_pct:.0}% — cap FPS or trim background apps"
+                "CPU at {cpu_pct:.0}% while GPU at {gpu_pct:.0}% — trim background apps to free CPU headroom"
             ),
             BottleneckState::GpuBound { cpu_pct, gpu_pct } => format!(
                 "GPU at {gpu_pct:.0}% (CPU {cpu_pct:.0}%) — optimal for max visual fidelity"

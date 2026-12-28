@@ -8,9 +8,9 @@ use crate::games::{
 
 pub fn generate_autoexec(fps_max: u32) -> String {
     format!(
-        r#"// RawMode v2.0 — Dota 2 Competitive Stutter-Free Autoexec
+        r#"// RawMode v2.0 — Dota 2 Competitive Uncapped Autoexec
 fps_max {fps_max}
-fps_max_ui 60
+fps_max_ui 0
 engine_no_focus_sleep 0
 
 // Strip CPU-heavy Source 2 draw calls (big 1% low boost on 6c/6t Ryzen)
@@ -58,13 +58,8 @@ pub fn preview_diff(disc: &SteamDiscovery, fps_max_override: u32, running: bool)
     let target = disc
         .dota2_autoexec_path()
         .ok_or_else(|| "Dota 2 installation not found in Steam libraries.".to_string())?;
-    let fps_cap = if fps_max_override == 0 {
-        disc.recommended_fps_cap()
-    } else {
-        fps_max_override
-    };
     let existing = fs::read_to_string(&target).unwrap_or_default();
-    let proposed = generate_autoexec(fps_cap);
+    let proposed = generate_autoexec(fps_max_override);
     Ok(build_line_diff("Dota 2", target, &existing, &proposed, running))
 }
 

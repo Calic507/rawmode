@@ -8,11 +8,9 @@ use crate::games::{
 
 pub fn generate_autoexec(fps_max: u32) -> String {
     format!(
-        r#"// RawMode v2.0 — CS2 Low-Latency CPU-Aware Autoexec
-// If CPU pins at 100% while GPU < 60%, capping slightly below refresh
-// keeps CPU at 80-90% and cuts input-lag spikes.
+        r#"// RawMode v2.0 — CS2 Low-Latency Uncapped Autoexec
 fps_max {fps_max}
-fps_max_ui 60
+fps_max_ui 0
 engine_low_latency_sleep_after_client_tick true
 rate 786432
 r_show_build_info 0
@@ -28,13 +26,8 @@ pub fn preview_diff(disc: &SteamDiscovery, fps_max_override: u32, running: bool)
     let target = disc
         .cs2_autoexec_path()
         .ok_or_else(|| "CS2 installation not found in Steam libraries.".to_string())?;
-    let fps_cap = if fps_max_override == 0 {
-        disc.recommended_fps_cap()
-    } else {
-        fps_max_override
-    };
     let existing = fs::read_to_string(&target).unwrap_or_default();
-    let proposed = generate_autoexec(fps_cap);
+    let proposed = generate_autoexec(fps_max_override);
     Ok(build_line_diff("CS2", target, &existing, &proposed, running))
 }
 
